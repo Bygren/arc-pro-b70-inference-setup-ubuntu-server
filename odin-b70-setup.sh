@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Intel B70 Inference Server — Automated Setup Script v1.7.0
-# VS Code Continue Coding Edition (Qwen3-Coder 30B-A3B + Qwen2.5-Coder 1.5B)
+# Intel B70 Inference Server — Automated Setup Script v1.8.0
+# VS Code Roo Code / Continue & Open WebUI Edition (Qwen4-35B-A3B + Qwen2.5-Coder 1.5B)
 #
 # Sets up Intel Arc Pro B70 GPUs for LLM coding & inference with:
-#   1. llama.cpp SYCL backend (Intel oneAPI DPC++/SYCL + 11 B70 Xe2 patches)
-#   2. VS Code Continue Agent: Qwen3-Coder 30B-A3B-Instruct (Q4_K_M) on port 8000
-#   3. VS Code Continue Autocomplete: Qwen2.5-Coder-1.5B (Q8_0) on port 8001
+#   1. llama.cpp SYCL backend (Intel oneAPI DPC++/SYCL, upstream b13274+ with native Xe2 & GDN kernels)
+#   2. Agent / Chat / Vision: Qwen4-35B-A3B (UD-Q4_K_XL + Q8_0 Engram + mmproj-BF16) on port 8000
+#   3. Tab Autocomplete: Qwen2.5-Coder-1.5B (Q8_0) on port 8001
 #   4. Optional vLLM multi-GPU tensor parallelism inside Docker
 # Tested on Ubuntu Server 24.04 LTS and 26.04 LTS with 1x, 2x and 4x B70 configurations.
 #
@@ -26,19 +26,22 @@
 #   sudo ./odin-b70-setup.sh
 #
 # After running, reboot and then:
-#   systemctl status llama-agent         # Status of Qwen3-Coder Agent (port 8000)
+#   systemctl status llama-agent         # Status of Qwen4-35B-A3B Agent (port 8000)
 #   systemctl status llama-autocomplete  # Status of Qwen2.5-Coder Autocomplete (port 8001)
 #   ~/start_agent.sh                     # Manual start for Agent
 #   ~/start_autocomplete.sh              # Manual start for Autocomplete
 # =============================================================================
 set -euo pipefail
 
-SCRIPT_VERSION="1.7.0"
+SCRIPT_VERSION="1.8.0"
 LOG="/var/log/odin-b70-setup.log"
 
 # --- Configuration (edit these) ---
-AGENT_MODEL_REPO="unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF"
-AGENT_MODEL_FILE="Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf"
+AGENT_MODEL_REPO="unsloth/Qwen4-35B-A3B-GGUF"
+AGENT_MODEL_SUBDIR="Qwen4-35B-A3B"
+AGENT_MODEL_FILE="UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"
+AGENT_ENGRAM_FILE="engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file"
+AGENT_MMPROJ_FILE="mmproj-BF16.gguf"
 AGENT_PORT=8000
 
 AUTOCOMPLETE_MODEL_REPO="Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF"
@@ -481,15 +484,14 @@ else
 fi
 
 # -----------------------------------------------------------
-# 6. Build llama.cpp (SYCL and Vulkan with B70 Xe2 patches)
+# 6. Build llama.cpp (SYCL and Vulkan, upstream b13274 with native Xe2 & Qwen4 support)
 # -----------------------------------------------------------
 echo ""
-echo ">>> [6/11] Building llama.cpp (SYCL + Vulkan with Battlemage Xe2 patches)"
+echo ">>> [6/11] Building llama.cpp (SYCL + Vulkan)"
 
-LLAMA_BASE_SHA="073bb2c20b5b2c919469653214aaa1a9895816a2"
+LLAMA_BASE_SHA="221f47fe6e5871505825470cbd5ed77cf2100f75"
 LLAMA_ROOT="/opt/llama.cpp"
 LLAMA_SRC="${LLAMA_ROOT}/llama-sycl-src"
-PATCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/patches"
 
 mkdir -p "$LLAMA_ROOT"
 chown -R "${REAL_USER}:${REAL_USER}" "$LLAMA_ROOT"
@@ -507,21 +509,9 @@ sudo -u "${REAL_USER}" git clean -fd 2>/dev/null || true
 sudo -u "${REAL_USER}" git branch -D b70-kit 2>/dev/null || true
 sudo -u "${REAL_USER}" git checkout -b b70-kit
 
-# Configure git committer identity so git am doesn't fail
-sudo -u "${REAL_USER}" git config user.name "B70 Installer"
-sudo -u "${REAL_USER}" git config user.email "installer@b70.local"
-
-# Apply B70 Xe2 performance patches (11 cherry-picks from speedup-bugfixes)
-if [[ -d "$PATCH_DIR" ]] && [[ $(find "$PATCH_DIR" -name "*.patch" 2>/dev/null | wc -l) -gt 0 ]]; then
-    echo "    Applying B70 Battlemage Xe2 patches from patches/..."
-    sudo -u "${REAL_USER}" git am --3way "$PATCH_DIR"/*.patch 2>&1 | tee -a "$LOG" || {
-        echo "    Notice: git am encountered conflicts, falling back to patch utility..."
-        sudo -u "${REAL_USER}" git am --abort 2>/dev/null || true
-        for p in "$PATCH_DIR"/*.patch; do
-            sudo -u "${REAL_USER}" patch -p1 -N -s < "$p" 2>/dev/null || true
-        done
-    }
-fi
+# Note: Upstream llama.cpp >= b13274 natively includes the Battlemage Xe2 SYCL
+# optimizations, Gated DeltaNet ESIMD kernels, and Qwen4 (qwen4exp + --ple) support,
+# superseding the legacy April 2026 cherry-pick patches in patches/.
 
 # 6a. Build SYCL backend if oneAPI is installed
 LLAMA_SYCL_BUILD="${LLAMA_ROOT}/llama-sycl-build"
@@ -540,7 +530,7 @@ if [[ -f /opt/intel/oneapi/setvars.sh ]]; then
             -DGGML_SYCL_GRAPH=ON \
             -DGGML_SYCL_HOST_MEM_FALLBACK=ON \
             -DCMAKE_C_COMPILER=icx -DCMAKE_CXX_COMPILER=icpx
-        cmake --build '$LLAMA_SYCL_BUILD' -j\$(nproc)
+        cmake --build '$LLAMA_SYCL_BUILD' -j\$(nproc) --target llama-server llama-cli
     " 2>&1 | tee -a "$LOG"
     echo "    Built SYCL server: ${LLAMA_SYCL_BUILD}/bin/llama-server"
 else
@@ -598,11 +588,20 @@ python3 -m pip install --break-system-packages -q huggingface_hub 2>/dev/null ||
 
 echo "    Checking/Downloading models:"
 echo "      - Agent:        ${AGENT_MODEL_FILE} (${AGENT_MODEL_REPO})"
+echo "      - Engram:       ${AGENT_ENGRAM_FILE} (${AGENT_MODEL_REPO})"
+echo "      - Vision Proj:  ${AGENT_MMPROJ_FILE} (${AGENT_MODEL_REPO})"
 echo "      - Autocomplete: ${AUTOCOMPLETE_MODEL_FILE} (${AUTOCOMPLETE_MODEL_REPO})"
+
+AGENT_DIR="${MODEL_DIR}/${AGENT_MODEL_SUBDIR}"
+mkdir -p "${AGENT_DIR}"
+chown -R "${REAL_USER}:${REAL_USER}" "${AGENT_DIR}"
 
 sudo -u "${REAL_USER}" python3 - \
     "${AGENT_MODEL_REPO}" \
     "${AGENT_MODEL_FILE}" \
+    "${AGENT_ENGRAM_FILE}" \
+    "${AGENT_MMPROJ_FILE}" \
+    "${AGENT_DIR}" \
     "${AUTOCOMPLETE_MODEL_REPO}" \
     "${AUTOCOMPLETE_MODEL_FILE}" \
     "${MODEL_DIR}" << 'PYEOF'
@@ -610,23 +609,21 @@ import sys, os
 from huggingface_hub import hf_hub_download
 
 agent_repo = sys.argv[1]
-agent_file = sys.argv[2]
-ac_repo = sys.argv[3]
-ac_file = sys.argv[4]
-model_dir = sys.argv[5]
+agent_files = [sys.argv[2], sys.argv[3], sys.argv[4]]
+agent_dir = sys.argv[5]
+ac_repo = sys.argv[6]
+ac_file = sys.argv[7]
+model_dir = sys.argv[8]
 
-models = [
-    (agent_repo, agent_file),
-    (ac_repo, ac_file)
-]
+downloads = [(agent_repo, f, agent_dir) for f in agent_files] + [(ac_repo, ac_file, model_dir)]
 
-for repo, filename in models:
-    dest = os.path.join(model_dir, filename)
+for repo, filename, target_dir in downloads:
+    dest = os.path.join(target_dir, filename)
     if os.path.exists(dest) and os.path.getsize(dest) > 100000000:
         print(f"    [SKIP] {filename} already exists ({os.path.getsize(dest)} bytes)")
     else:
         print(f"    [DOWNLOADING] {filename} from {repo} (this may take a few minutes)...")
-        hf_hub_download(repo_id=repo, filename=filename, local_dir=model_dir)
+        hf_hub_download(repo_id=repo, filename=filename, local_dir=target_dir)
         print(f"    [OK] Downloaded {filename}!")
 PYEOF
 
@@ -667,11 +664,11 @@ cat > "${CONTINUE_DIR}/config.json.example" << CONTINUEDOC
 {
   "models": [
     {
-      "title": "Qwen3-Coder 30B-A3B (Agent)",
+      "title": "Qwen4-35B-A3B (Agent)",
       "provider": "openai",
-      "model": "qwen3-coder-30b",
+      "model": "qwen4-35b-a3b",
       "apiBase": "http://${HOST_IP}:${AGENT_PORT}/v1",
-      "contextLength": 32768
+      "contextLength": 65536
     }
   ],
   "tabAutocompleteModel": {
@@ -1459,8 +1456,9 @@ echo "  GPUs:         ${B70_COUNT}x Intel Arc Pro B70"
 echo "  Models Dir:   /mnt/models"
 echo ""
 echo "Models configured for VS Code Continue:"
-echo "  1. Agent (Chat/Edit/Plan):"
-echo "     Model:        Qwen3-Coder 30B-A3B-Instruct (Q4_K_M, ~18.8 GB)"
+echo "  1. Agent (Chat/Edit/Vision):"
+echo "     Model:        Qwen4-35B-A3B (UD-Q4_K_XL + Q8_0 Engram + mmproj-BF16)"
+echo "     Context:      65536 (64K, MTP speculative decoding + Thinking)"
 echo "     Port:         ${AGENT_PORT}"
 echo "     Service:      llama-agent.service (SYCL0 / Card 0)"
 echo "     Start script: ~/start_agent.sh"

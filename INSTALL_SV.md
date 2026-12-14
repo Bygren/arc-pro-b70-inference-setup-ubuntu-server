@@ -2,7 +2,7 @@
 
 > 🇬🇧 **English:** For the English version of this installation guide, see [INSTALL.md](INSTALL.md).
 
-En komplett steg-för-steg-guide för att sätta upp en lokal AI-kodserver baserad på **Intel Arc Pro B70 (32GB VRAM)** och **Ubuntu Server 26.04 LTS (eller 24.04 LTS)**, optimerad för **VS Code med Continue**.
+En komplett steg-för-steg-guide för att sätta upp en lokal AI-kodserver baserad på **Intel Arc Pro B70 (32GB VRAM)** och **Ubuntu Server 26.04 LTS (eller 24.04 LTS)**, optimerad för **VS Code (Roo Code & Continue)** samt **Open WebUI**.
 
 ---
 
@@ -18,20 +18,20 @@ En komplett steg-för-steg-guide för att sätta upp en lokal AI-kodserver baser
 * **Chassi:** Fractal Design North XL Svart
 * **Operativsystem:** Ubuntu Server 26.04 LTS
 
-> **Repogrund:** Baserat på [Bygren/arc-pro-b70-inference-setup-ubuntu-server](https://github.com/Bygren/arc-pro-b70-inference-setup-ubuntu-server) (förgrenat från [Hal9000AIML/arc-pro-b70-inference-setup-ubuntu-server](https://github.com/Hal9000AIML/arc-pro-b70-inference-setup-ubuntu-server)), utvecklat och djupfelsökt i parprogrammeringssamarbete med **Google DeepMind Antigravity**, med integrerade optimeringar och 11 Xe2-prestandapatchar från [Hal9000AIML/arc-pro-b70-ubuntu-gpu-speedup-bugfixes](https://github.com/Hal9000AIML/arc-pro-b70-ubuntu-gpu-speedup-bugfixes), fullt stöd för Intel oneAPI Base Toolkit, Ubuntu 26.04-drivrutinsdetektering samt automatisk installation av kodmodeller för VS Code Continue.
+> **Repogrund:** Baserat på [Bygren/arc-pro-b70-inference-setup-ubuntu-server](https://github.com/Bygren/arc-pro-b70-inference-setup-ubuntu-server) (förgrenat från [Hal9000AIML/arc-pro-b70-inference-setup-ubuntu-server](https://github.com/Hal9000AIML/arc-pro-b70-inference-setup-ubuntu-server)), utvecklat och djupfelsökt i parprogrammeringssamarbete med **Google DeepMind Antigravity**, med uppströms `llama.cpp` (`b13274` med inbyggda Battlemage Xe2- & Gated DeltaNet SYCL-kernels), fullt stöd för Intel oneAPI Base Toolkit, Ubuntu 26.04-drivrutinsdetektering samt automatisk installation av kodmodeller för VS Code och Open WebUI.
 
 ---
 
-## Modellarkitektur för Continue
+## Modellarkitektur för Continue & Roo Code
 
 Systemet kör två oberoende `llama-server`-processer med Intels hårdvaruoptimerade **SYCL-backend**:
 
-| Roll i Continue | Modell | Kvantisering | Port | Enhet | VRAM | Funktion |
+| Roll | Modell | Kvantisering | Port | Enhet | Minnesåtgång | Funktion |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Agent / Chat / Edit** | **Qwen3-Coder 30B-A3B-Instruct** | Q4_K_M | `8000` | `SYCL0` | ~18.8 GB | Chatta, resonera, skriva och redigera kod i projektet (32K kontext) |
-| **Tab Autocomplete** | **Qwen2.5-Coder-1.5B** | Q8_0 | `8001` | `SYCL0`* | ~1.6 GB | Blixtsnabb rad- och blockkomplettering i realtid (<15 ms per token) |
+| **Agent / Chat / Vision** | **Qwen4-35B-A3B** | UD-Q4_K_XL + Q8_0 Engram + BF16 mmproj | `8000` | `SYCL0` | ~24 GB VRAM (+ ~20.3 GB RAM/NVMe engram) | Chatta, resonera (live thinking), tolka bilder och redigera kod (64K kontext) |
+| **Tab Autocomplete** | **Qwen2.5-Coder-1.5B** | Q8_0 | `8001` | `SYCL0`* | ~1.8 GB VRAM | Blixtsnabb rad- och blockkomplettering i realtid (<10 ms per token) |
 
-*\*På system med 1 st GPU (standard) körs båda modellerna samtidigt på `SYCL0` (18.8 + 1.6 = ~20.4 GB av kortets 32GB VRAM). Vid multi-GPU flyttas autocomplete automatiskt till GPU 1 (`SYCL1`) så att skrivflödet aldrig störs av tunga agentkörningar.*
+*\*På system med 1 st GPU (standard) körs båda modellerna samtidigt på `SYCL0`, vilket lämnar ~3.1–3.4 GB ledigt VRAM kvar även vid 64K kontext, `mmproj-BF16` och MTP speculative decoding (samtidigt som Qwen4:s 20.3 GB Q8_0-engram strömmas från system-RAM/NVMe via `--lazy-mode on`). Vid multi-GPU flyttas autocomplete automatiskt till GPU 1 (`SYCL1`) så att skrivflödet aldrig störs av tunga agentkörningar.*
 
 ---
 
@@ -97,9 +97,9 @@ sudo ./odin-b70-setup.sh
 2. **Intel oneAPI Base Toolkit:** Installerar Intels officiella DPC++-kompilator (`icx`/`icpx`), oneMKL och oneDNN.
 3. **Mesa-detektering för Ubuntu 26.04:** Använder Ubuntu 26.04:s inbyggda moderna Mesa-stack (och undviker instabila externa PPA-arkiv).
 4. **Docker & Nätverkskonfiguration:** Installerar Docker och konfigurerar automatiskt `/etc/docker/daemon.json` med `bip: 172.30.0.1/24` och adresspool `172.30.0.0/16` så att Dockers standardbrygga (`docker0`) flyttas bort från ditt LAN-subnät (`172.17.0.0/16`).
-5. **llama.cpp med 11 Xe2-prestandapatchar:** Kompilerar `llama-server` med native SYCL-acceleration för Battlemage (MoE MMVQ kernels, Xe2 warptiles, minnesfixar).
+5. **llama.cpp SYCL (`b13274`+):** Kompilerar `llama-server` med native SYCL-acceleration för Battlemage (inklusive uppströms Xe2 MoE MMVQ-kernels, Gated DeltaNet ESIMD-kernels, Qwen4 PLE/Engram-stöd och MTP speculative decoding).
 6. **Modellnedladdning:** Hämtar automatiskt:
-   * `Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf` till `/mnt/models`
+   * `Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf`, `Qwen4-35B-A3B-engram-Q8_0.gguf_file` samt `mmproj-BF16.gguf` till `/mnt/models/Qwen4-35B-A3B`
    * `qwen2.5-coder-1.5b-instruct-q8_0.gguf` till `/mnt/models`
 7. **Systemd-tjänster:** Skapar och aktiverar automatiskt `llama-agent.service` (port 8000) och `llama-autocomplete.service` (port 8001).
 8. **Brandvägg:** Öppnar portarna 22 (SSH), 80 (HTTP), 443 (HTTPS), 8000 (Agent), 8001 (Autocomplete) och 8765 (Inference Diagnostic HTTP) i UFW.
@@ -150,7 +150,7 @@ watch -n 1 sensors
 
 ### 4. Kontrollera AI-tjänsterna
 ```bash
-# Kontrollera Agent-tjänsten (Qwen3-Coder)
+# Kontrollera Agent-tjänsten (Qwen4-35B-A3B)
 sudo systemctl status llama-agent
 
 # Kontrollera Autocomplete-tjänsten (Qwen2.5-Coder)
@@ -162,7 +162,7 @@ sudo systemctl status llama-autocomplete
 # Testa Agent-endpointen (port 8000)
 curl http://localhost:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
-  -d '{"model":"qwen3-coder-30b","messages":[{"role":"user","content":"Skriv en hej-värld i Python"}],"max_tokens":50}'
+  -d '{"model":"qwen4-35b-a3b","messages":[{"role":"user","content":"Skriv en hej-värld i Python"}],"max_tokens":100}'
 
 # Testa Autocomplete-endpointen (port 8001)
 curl http://localhost:8001/v1/completions \
@@ -188,9 +188,9 @@ schema: v1
 
 models:
   # 1. Huvudmodell för Chat, Redigering och Frågor
-  - name: Qwen3-Coder 30B (Agent)
+  - name: Qwen4 35B-A3B (Agent)
     provider: openai
-    model: qwen3-coder-30b
+    model: qwen4-35b-a3b
     apiBase: http://<SERVER-IP>:8000/v1
     roles:
       - chat
@@ -212,11 +212,11 @@ models:
 {
   "models": [
     {
-      "title": "Qwen3 Coder 30B (Agent)",
+      "title": "Qwen4-35B-A3B (Agent)",
       "provider": "openai",
-      "model": "qwen3-coder-30b",
+      "model": "qwen4-35b-a3b",
       "apiBase": "http://<SERVER-IP>:8000/v1",
-      "contextLength": 32768
+      "contextLength": 65536
     }
   ],
   "tabAutocompleteModel": {
@@ -234,15 +234,17 @@ models:
 För avancerad flerfilsredigering, refaktorisering och autonoma agentuppgifter utan att gränssnittet hänger sig, installera **Roo Code** i VS Code (`code --install-extension RooVeterinaryInc.roo-cline`):
 
 1. Klicka på **Roo Code**-ikonen i sidomenyn i VS Code och öppna inställningarna (kugghjulet ⚙️).
-2. Konfigurera anslutningen:
+2. Konfigurera anslutningen under **Providers**:
    * **API Provider:** `OpenAI Compatible`
    * **Base URL:** `http://<SERVER-IP>:8000/v1`
    * **API Key:** `none`
-   * **Model ID:** `qwen3-coder-30b`
-   * **Context Window:** `32768`
-   * **Max Output Tokens:** `4096`
-   * **Temperature:** `0.0` eller `0.2`
-3. Klicka på **Done**. Roo Code kan nu analysera hela kodbasen, genomföra filändringar med tydliga interaktiva diffar och köra terminaltester utan att låsa gränssnittet.
+   * **Model ID:** `qwen4-35b-a3b`
+   * **Context Window:** `65536`
+   * **Supports Images:** På (`mmproj-BF16.gguf` är laddad på port 8000)
+   * **Supports Prompt Caching:** På (så att `llama.cpp` återanvänder KV-cachen)
+   * **Use custom temperature:** `0.0`–`0.01` för strikta verktygsanrop (eller `1.0` / avmarkera custom temperature för Qwen4:s standardvärden i Thinking Mode)
+3. Under **Context**, slå av **Include current time in context** och sätt **Max open tabs** till `0`–`1` så att serverns KV prefix-cache inte bryts mellan varje verktygsanrop.
+4. Klicka på **Done**. Roo Code strömmar nu både live-tänkande (`reasoning_content`) och kodändringar med interaktiva diffar och terminaltester.
 
 #### Felsökning av Roo Code på Linux ("Could not find ripgrep binary")
 I nyare versioner av VS Code på Linux har sökvägen till den inbyggda `ripgrep`-modulen ändrats, vilket kan göra att nyligen installerade eller uppdaterade Roo Code-tillägg stannar tyst utan att skicka anrop till servern (`tokensIn: 0`).
@@ -273,23 +275,25 @@ sudo systemctl stop llama-agent llama-autocomplete
 
 ### Förklaring av de kritiska miljövariablerna och flaggorna:
 * `UR_L0_ENABLE_RELAXED_ALLOCATION_LIMITS=1`: Tar bort Level Zeros standardspärr och låter programmet allokera upp till hela kortets 32GB minne.
-* `GGML_SYCL_DISABLE_OPT=1`: **Obligatorisk för MoE-modeller (Qwen3).** Förhindrar att modellens slot-initiering krockar med drivrutinen och stänger av servern.
-* `-fa 0`: Stänger av Flash Attention. SYCL:s Flash Attention är ännu inte helt stabil på MoE på Intel B70; standardattention med de 11 Xe2-patcharna ger ändå maximal prestanda.
-* `-t 1`: Använder 1 CPU-avlastningstråd. Fler CPU-trådar skapar kö-kollisioner på PCIe/Xe2-arkitekturen och sänker prestandan.
-* `--parallel 1` (eller `-np 1`): Optimalt för Agent- och flerfilsredigering. Samtidiga förfrågningar köas FIFO och körs i full fart (~75 tok/s), vilket förhindrar att MoE-modellen överbelastar minnesbussen.
-* `-c 32768`: Total kontextminnespool (`n_ctx_slot = -c / parallel`). Med `--parallel 1` tilldelas hela 32 768 tokens (32K) till platsen samtidigt som över 10 GB VRAM hålls fritt för dynamiska beräkningsgrafer.
+* `--ple ... --lazy-mode on --load-mode mmap -ot per_layer_token_embd=CPU`: Läser Qwen4:s högprecisions-engram (`Q8_0`, ~20.3 GB) direkt från system-RAM/NVMe vid behov istället för att belasta GPU:ns VRAM.
+* `-fa on`: Slår på Flash Attention, vilket sparar ~3 GB VRAM på B70 så att 64K kontext + `mmproj-BF16` + MTP ryms med god marginal bredvid Autocomplete.
+* `--spec-type draft-mtp --spec-draft-n-max 2`: Aktiverar Qwen4:s inbyggda Multi-Token Prediction (MTP) för ~89–125 tok/s generering på `SYCL0`.
+* `-t 4`: Använder 4 CPU-trådar för RAM-engram-uppslag, MTP-orkestrering och HTTP-hantering.
+* `--reasoning auto` + `--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0`: Visar modellens tänkande i realtid i Roo Code och Open WebUI med Unsloths rekommenderade sampling-värden.
+* `--parallel 1` (eller `-np 1`): Optimalt för Agent- och flerfilsredigering med full 64K-kontext. Samtidiga förfrågningar köas FIFO och körs i full fart (~89–125 tok/s).
+* `-c 65536`: Total kontextminnespool (`n_ctx_slot = -c / parallel`). Med `--parallel 1` tilldelas hela 65 536 tokens (64K) till platsen samtidigt som över 3 GB VRAM hålls fritt bredvid Autocomplete.
 * `--device SYCL0`: Binder processen till specifik Intel Arc Pro-GPU.
 
 ### Skala upp för fler samtidiga användare (Klassrum & Team)
 
 En enda server med Intel Arc Pro B70 hanterar enkelt **5–15+ samtidiga utvecklare eller elever**:
 
-1. **Varför det fungerar:** Kodning sker i korta stötar. Ett kodsvar tar bara 1–2 sekunder att generera i ~75 tok/s, så GPU:n är ledig över 90 % av lektionstiden. Om flera elever frågar exakt samtidigt körs upp till `--parallel` förfrågningar parallellt, och eventuella övriga ställs i en mikroskopisk kö och besvaras direkt efteråt.
-2. **Rekommenderade profiler:**
-   * **5–10 elever/utvecklare:** Standardinställningar (`--parallel 2` för Agent, `--parallel 4` för Autocomplete).
-   * **10–20 elever/utvecklare:** Sätt `--parallel 4` för Agent i `~/start_agent.sh` och `--parallel 6` i `~/start_autocomplete.sh`.
-   * **20+ elever:** Sätt `--parallel 6` (och `-c 24576`) för Agent, och `--parallel 8` för Autocomplete.
-3. **Aktivera:** Ändra i `~/start_agent.sh`, ändra `--parallel`, och starta om: `sudo systemctl restart llama-agent llama-autocomplete`.
+1. **Varför det fungerar:** Kodning sker i korta stötar. Ett kodsvar tar bara 1–3 sekunder att generera i ~89–125 tok/s, så GPU:n är ledig över 90 % av lektionstiden. Om flera elever frågar exakt samtidigt körs upp till `--parallel` förfrågningar parallellt, och eventuella övriga ställs i en mikroskopisk kö och besvaras direkt efteråt.
+2. **Rekommenderade profiler (justera `-c` / `mmproj` vid behov):**
+   * **Enskild utvecklare / dedikerad agent (Standard):** `--parallel 1`, `-c 65536` (med `mmproj-BF16`).
+   * **5–10 elever/utvecklare:** `--parallel 2`, `-c 32768` (16K/plats) för Agent, `--parallel 4` för Autocomplete.
+   * **10–20 elever/utvecklare:** `--parallel 4`, `-c 32768` (8K/plats, ta bort `--mmproj` för extra VRAM-marginal vid behov) för Agent, `--parallel 6` i `~/start_autocomplete.sh`.
+3. **Aktivera:** Ändra i `~/start_agent.sh`, ändra `--parallel` / `-c`, och starta om: `sudo systemctl restart llama-agent llama-autocomplete`.
 
 ---
 
@@ -297,7 +301,7 @@ En enda server med Intel Arc Pro B70 hanterar enkelt **5–15+ samtidiga utveckl
 
 Att byta ut en modell görs i tre snabba steg utan att du behöver installera om eller bygga om AI-motorn. 
 
-Här är ett konkret exempel där vi byter ut Agent-modellen från **Qwen3-Coder 30B-A3B** till **Devstral Small 2 24B Instruct 2512** (utvecklad av Mistral AI & All Hands AI, ca 14.5 GB VRAM i Q4_K_M-format).
+Här är ett konkret exempel där vi byter ut Agent-modellen från **Qwen4-35B-A3B** till **Devstral Small 2 24B Instruct 2512** (utvecklad av Mistral AI & All Hands AI, ca 14.5 GB VRAM i Q4_K_M-format).
 
 ### Steg 1: Ladda ner den nya modellen till `/mnt/models`
 
@@ -319,9 +323,10 @@ EOF
 
 ### Steg 2: Uppdatera startskriptet (`~/start_agent.sh`)
 
-Öppna startskriptet för agenten i en textredigerare:
+Ta först en säkerhetskopia av ditt nuvarande skript så du alltid kan backa tillbaka, och öppna det sedan i nano:
 
 ```bash
+cp ~/start_agent.sh ~/start_agent.sh.bak
 nano ~/start_agent.sh
 ```
 
@@ -334,6 +339,7 @@ nano ~/start_agent.sh
    ```bash
    --alias devstral-small-24b
    ```
+3. Ta bort de Qwen4-specifika flaggorna (`--ple`, `--mmproj`, `-ot per_layer_token_embd=CPU`, `--spec-type draft-mtp`, `--spec-draft-n-max 2`) om den nya modellen är en vanlig ensam GGUF-fil.
 
 Spara filen (`Ctrl+O`, tryck `Enter`) och stäng nano (`Ctrl+X`).
 
@@ -347,9 +353,10 @@ Spara filen (`Ctrl+O`, tryck `Enter`) och stäng nano (`Ctrl+X`).
 >    - `-ngl 999` (Lägger alla modellens lager direkt i B70:s snabba VRAM)
 >    - `export UR_L0_ENABLE_RELAXED_ALLOCATION_LIMITS=1` (Låter SYCL allokera upp till 32GB VRAM)
 >    ...kommer den nya modellen automatiskt att köras med full SYCL-acceleration på ditt Arc-kort!
-> 3. **MoE vs Tät (Dense) modell:**
->    - `export GGML_SYCL_DISABLE_OPT=1`: Detta krävs specifikt för MoE-modeller (som Qwen3-Coder) för att undvika krasch vid slot-initiering. För Devstral (som är en standard tät modell) gör det ingen skada att låta den stå kvar, men du kan även ta bort den.
->    - `--reasoning off`: Stänger av tänkande `<think>`-block i Qwen-modeller. Devstral har ingen sådan mekanism, så flaggan ignoreras harmlöst.
+> 3. **Modellspecifika flaggor:**
+>    - `--ple`, `--mmproj` och `-ot per_layer_token_embd=CPU`: Specifika för Qwen4:s externa engram-tabell och vision-projektor – ta bort dessa rader när du byter till en enskild GGUF-fil som Devstral.
+>    - `--spec-type draft-mtp`: Bara för modeller med inbyggt MTP-lager (som Qwen4); ta bort för Devstral.
+>    - `--reasoning auto`: Aktiverar tänkande i modeller som stöder det; ignoreras harmlöst av modeller utan thinking-block.
 
 Starta sedan om agent-tjänsten så att den laddar den nya modellen:
 
@@ -368,28 +375,24 @@ curl http://localhost:8000/v1/chat/completions \
   -d '{"model":"devstral-small-24b","messages":[{"role":"user","content":"Hej Devstral!"}],"max_tokens":30}'
 ```
 
-### Steg 3: Uppdatera Continue i VS Code
+### Steg 3: Uppdatera dina klienter (VS Code & Open WebUI)
 
-Öppna Continues inställningar i VS Code (`~/.continue/config.json`) och uppdatera `model` och `title`:
+1. **Continue (`~/.continue/config.yaml`):** Byt namn på agentmodellen:
+   ```yaml
+   models:
+     - name: Devstral Small 2 24B (Agent)
+       provider: openai
+       model: devstral-small-24b
+       apiBase: http://<SERVER-IP>:8000/v1
+       roles:
+         - chat
+         - edit
+         - apply
+   ```
+2. **Roo Code (VS Code):** Öppna **Settings → Providers** och byt **Model** till `devstral-small-24b` (samt anpassa **Context Window** och **Image Support** efter den nya modellen).
+3. **Open WebUI (Webbläsaren):** Ladda om sidan (`Ctrl+Shift+R`) och välj den nya modellen i listan. Använder du en egen modellprofil (under **Workspace → Models**), peka om dess **Base Model** till `devstral-small-24b`.
 
-```json
-{
-  "models": [
-    {
-      "title": "Devstral Small 2 24B (Agent)",
-      "provider": "openai",
-      "model": "devstral-small-24b",
-      "apiBase": "http://<SERVER-IP>:8000/v1",
-      "contextLength": 32768
-    }
-  ],
-  "tabAutocompleteModel": {
-    "title": "Qwen2.5 Coder 1.5B (Autocomplete)",
-    "provider": "openai",
-    "model": "qwen2.5-coder-1.5b",
-    "apiBase": "http://<SERVER-IP>:8001/v1"
-  }
-}
-```
+> **Tips — Uppgradera `llama.cpp` säkert vid behov (bredvid-bygge):**
+> Om en helt ny framtida modellarkitektur kräver en nyare version av `llama.cpp`, kompilera den nya versionen i `/opt/llama.cpp/llama-sycl-build-latest`, spara det gamla bygget som `/opt/llama.cpp/llama-sycl-build.bak` och peka om symlinken `/opt/llama.cpp/llama-sycl-build` innan du startar om `llama-agent` och `llama-autocomplete`.
 
-Klart! Nu använder Continue din nya Devstral Small 2 24B-modell för agentkodning, chat och redigering, medan Qwen2.5-Coder 1.5B fortsätter att sköta autocomplete i bakgrunden.
+Klart! Nu använder dina klienter den nya modellen för agentkodning och chat, medan Qwen2.5-Coder 1.5B fortsätter att sköta autocomplete i bakgrunden.

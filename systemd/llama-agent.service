@@ -1,5 +1,5 @@
 [Unit]
-Description=llama.cpp SYCL - Qwen3-Coder 30B-A3B (Agent, port 8000)
+Description=llama.cpp SYCL - Qwen4-35B-A3B (Agent, port 8000)
 After=network-online.target
 Wants=network-online.target
 
