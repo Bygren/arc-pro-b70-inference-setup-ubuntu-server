@@ -246,6 +246,31 @@ For complex multi-file coding tasks, refactoring, and automated workspace editin
 3. Under **Context**, disable **Include current time in context** and set **Max open tabs** to `0`–`1` so `llama-server` can reuse its KV prefix cache across tool calls instead of recomputing the full prompt every step.
 4. Click **Done**. Roo Code will now inspect your repository, stream live thinking steps (`reasoning_content`), execute edits with interactive diff review, and run tests via terminal tools.
 
+#### Adding MCP Servers (Context7 & Fetch for Live Docs / APIs)
+Since the local `llama-server` runs offline, adding MCP servers in Roo Code lets Qwen4 fetch live API documentation and web endpoints directly from your workstation:
+
+1. In **Roo Code**, open **Settings (⚙️) → MCP Servers**, make sure **Enable MCP Servers** is enabled, and click **Edit Global MCP** (opens `~/.config/Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json` on Linux).
+2. Add **Context7** (version-accurate library/framework docs) and **Fetch** (retrieve any URL/OpenAPI spec as Markdown, JSON, or text — requires Node.js/`npx`):
+   ```json
+   {
+     "mcpServers": {
+       "context7": {
+         "type": "streamable-http",
+         "url": "https://mcp.context7.com/mcp"
+       },
+       "fetch": {
+         "command": "npx",
+         "args": [
+           "-y",
+           "mcp-fetch-server"
+         ]
+       }
+     }
+   }
+   ```
+   *(If you prefer the Python `uvx` fetch server instead of `npx`, replace the `fetch` block with `"command": "uvx", "args": ["mcp-server-fetch"]`; for local Context7 instead of remote HTTP, use `"command": "npx", "args": ["-y", "@upstash/context7-mcp@latest"]`).*
+3. Save the file (`Ctrl + S`) and confirm both servers turn green under **MCP Servers** (reload VS Code if needed).
+
 #### Troubleshooting Roo Code on Linux ("Could not find ripgrep binary")
 In recent VS Code updates on Linux, VS Code's internal bundled ripgrep package structure changed, which can cause newly installed or updated Roo Code extensions to fail silently without sending requests to the server (`tokensIn: 0`).
 If Roo Code ever hangs silently after prompt submission, run our automated patch script:

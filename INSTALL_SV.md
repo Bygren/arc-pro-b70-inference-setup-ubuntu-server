@@ -246,6 +246,31 @@ För avancerad flerfilsredigering, refaktorisering och autonoma agentuppgifter u
 3. Under **Context**, slå av **Include current time in context** och sätt **Max open tabs** till `0`–`1` så att serverns KV prefix-cache inte bryts mellan varje verktygsanrop.
 4. Klicka på **Done**. Roo Code strömmar nu både live-tänkande (`reasoning_content`) och kodändringar med interaktiva diffar och terminaltester.
 
+#### Lägg till MCP-servrar (Context7 & Fetch för aktuell dokumentation och API:er)
+Eftersom din lokala `llama-server` saknar egen internetåtkomst kan du via MCP ge Roo Code verktyg för att hämta färsk API-dokumentation och webbsidor från din dator:
+
+1. Öppna **Settings (⚙️) → MCP Servers** i **Roo Code**, se till att **Enable MCP Servers** är aktiverat och klicka på **Edit Global MCP** (öppnar `~/.config/Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json` på Linux).
+2. Lägg in **Context7** (uppdaterad dokumentation för bibliotek och ramverk) och **Fetch** (hämtar valfri URL eller OpenAPI/JSON-specifikation – kräver Node.js/`npx`):
+   ```json
+   {
+     "mcpServers": {
+       "context7": {
+         "type": "streamable-http",
+         "url": "https://mcp.context7.com/mcp"
+       },
+       "fetch": {
+         "command": "npx",
+         "args": [
+           "-y",
+           "mcp-fetch-server"
+         ]
+       }
+     }
+   }
+   ```
+   *(Om du hellre kör Pythons `uvx`-variant för Fetch byter du `fetch`-blocket mot `"command": "uvx", "args": ["mcp-server-fetch"]`; vill du köra Context7 lokalt istället för via HTTP använder du `"command": "npx", "args": ["-y", "@upstash/context7-mcp@latest"]`).*
+3. Spara filen (`Ctrl + S`) och kontrollera att båda servrarna lyser grönt under **MCP Servers** (ladda om VS Code vid behov).
+
 #### Felsökning av Roo Code på Linux ("Could not find ripgrep binary")
 I nyare versioner av VS Code på Linux har sökvägen till den inbyggda `ripgrep`-modulen ändrats, vilket kan göra att nyligen installerade eller uppdaterade Roo Code-tillägg stannar tyst utan att skicka anrop till servern (`tokensIn: 0`).
 Om Roo Code någonsin stannar utan att svara, kör vårt automatiska patch-skript:
